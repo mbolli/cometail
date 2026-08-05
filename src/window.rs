@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    fl,
+    fl, localapi,
     tailscale::{self, BackendState, Peer, Status},
 };
 use cosmic::{
@@ -26,7 +26,8 @@ const ICON_CONNECTED: &str = "io.github.mbolli.Cometail.Connected";
 const ICON_DISCONNECTED: &str = "io.github.mbolli.Cometail.Disconnected";
 const ICON_ATTENTION: &str = "io.github.mbolli.Cometail.Attention";
 
-/// The daemon does the work; we only need to notice when it changes its mind.
+/// Fallback cadence, used only while the `LocalAPI` event bus is unreachable.
+/// With the bus live we are told about changes instead of asking.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Keeps the popup from growing past the panel when a tailnet has many peers.
@@ -58,6 +59,9 @@ pub struct Window {
     pending_dns: Option<bool>,
     /// Set while `set --exit-node` is in flight, to hold the dropdown steady.
     exit_node_busy: bool,
+    /// Whether the event bus is delivering. While it is, the poll timer is not
+    /// subscribed at all.
+    bus_connected: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +78,7 @@ pub enum Message {
     SetAcceptDns(bool),
     SelectExitNode(usize),
     SettingChanged(Result<(), tailscale::Error>),
+    Bus(localapi::Event),
 }
 
 impl cosmic::Application for Window {
@@ -102,6 +107,7 @@ impl cosmic::Application for Window {
             accept_dns: None,
             pending_dns: None,
             exit_node_busy: false,
+            bus_connected: false,
         };
 
         (window, fetch_status())
@@ -112,7 +118,16 @@ impl cosmic::Application for Window {
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
-        cosmic::iced::time::every(POLL_INTERVAL).map(|_| Message::Poll)
+        let bus = Subscription::run(localapi::events).map(Message::Bus);
+
+        if self.bus_connected {
+            return bus;
+        }
+
+        Subscription::batch([
+            bus,
+            cosmic::iced::time::every(POLL_INTERVAL).map(|_| Message::Poll),
+        ])
     }
 
     fn update(&mut self, message: Self::Message) -> app::Task<Self::Message> {
@@ -190,6 +205,7 @@ impl cosmic::Application for Window {
                 browser.arg(url);
                 tokio::spawn(cosmic::process::spawn(browser));
             }
+            Message::Bus(event) => return self.bus_event(event),
             Message::AcceptDnsFetched(Ok(enabled)) => {
                 self.accept_dns = Some(enabled);
                 self.pending_dns = None;
@@ -355,6 +371,36 @@ impl Window {
         }
 
         rows.into()
+    }
+
+    fn bus_event(&mut self, event: localapi::Event) -> app::Task<Message> {
+        match event {
+            localapi::Event::Connected => {
+                tracing::info!("localapi event bus connected, polling suspended");
+                self.bus_connected = true;
+                fetch_status()
+            }
+            localapi::Event::Unavailable => {
+                if self.bus_connected {
+                    tracing::info!("localapi event bus lost, falling back to polling");
+                }
+                self.bus_connected = false;
+                Task::none()
+            }
+            localapi::Event::Notified(prefs) => {
+                tracing::debug!("localapi notification, prefs = {}", prefs.is_some());
+
+                // Prefs come straight off the bus, so no separate `dns status`
+                // spawn is needed while it is live.
+                if let Some(prefs) = prefs
+                    && self.pending_dns.is_none()
+                {
+                    self.accept_dns = Some(prefs.accept_dns);
+                }
+
+                fetch_status()
+            }
+        }
     }
 
     /// Dropdown index 0 is the "none" entry, so the candidate list is offset

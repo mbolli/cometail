@@ -4,7 +4,8 @@
 //!
 //! We shell out rather than talking to `/var/run/tailscale/tailscaled.sock`
 //! directly: the CLI gives a documented, stable JSON shape and handles the
-//! socket permission dance for us. Moving to the `LocalAPI` is a later milestone.
+//! socket permission dance for us. Change notifications come from the event bus
+//! in [`crate::localapi`]; this module stays the read and write path.
 
 use serde::{Deserialize, Deserializer};
 use std::{collections::BTreeMap, time::Duration};
