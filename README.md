@@ -4,19 +4,18 @@ A [Tailscale](https://tailscale.com) applet for the [COSMIC](https://system76.co
 
 A comet is a thing defined by its tail. So is this.
 
-Native libcosmic — no GTK runtime, no tray shim. The daemon already does the
-work; this is only a frontend for it.
+Native libcosmic: no GTK runtime, no tray shim. The daemon already does the
+work, this is only a frontend for it.
 
-> **Beta.** Milestone 1 is read-only: it shows state, it does not change it.
-> See [Status](#status) for what is and is not implemented.
+> **Beta.** See [Status](#status) for what is and is not implemented.
 
 ## Status
 
 | | |
 |---|---|
-| ✅ **v0.1 — read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. Polls every 5 s. |
-| ⬜ **v0.2 — control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
-| ⬜ **v0.3 — polish** | Exit node selection, `--accept-dns` toggle, LocalAPI event bus instead of polling. |
+| ✅ **v0.1, read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. Polls every 5 s. |
+| ✅ **v0.2, control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
+| ⬜ **v0.3, polish** | Exit node selection, `--accept-dns` toggle, LocalAPI event bus instead of polling. |
 
 ### Non-goals
 
@@ -30,12 +29,20 @@ work; this is only a frontend for it.
 - `tailscale` on your `PATH`
 - Rust 1.93 or newer, and `just`
 
-Cometail runs as your user, so `tailscaled` has to accept commands from your
-user. If it does not, run this once:
+### The operator permission
+
+Cometail runs as you, not as root, so `tailscaled` has to accept commands from
+your user account. Reading status usually works without this, but connecting
+and disconnecting does not. Run once:
 
 ```sh
 sudo tailscale set --operator=$USER
 ```
+
+Without it, the popup says so explicitly and shows you that command rather than
+failing silently. Note that the socket being world-writable is not sufficient
+on its own: `tailscaled` checks the caller's credentials separately for writes,
+so `status` can succeed while `up` and `down` are denied.
 
 ## Build and install
 
