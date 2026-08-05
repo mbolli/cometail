@@ -13,10 +13,9 @@ work, this is only a frontend for it.
 
 | | |
 |---|---|
-| ✅ **v0.1, read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. Polls every 5 s. |
+| ✅ **v0.1, read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. |
 | ✅ **v0.2, control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
-| ✅ **v0.3, polish** | Exit node selection and a `--accept-dns` toggle. |
-| ⬜ **next** | Replace the 5 s poll with the LocalAPI event bus, once the endpoint has been checked against the tailscale source. |
+| ✅ **v0.3, polish** | Exit node selection, a `--accept-dns` toggle, and LocalAPI event bus instead of polling. |
 
 To see the exit node picker with something in it, a device on your tailnet has
 to advertise itself and be approved in the admin console:
@@ -89,12 +88,28 @@ just run     # run standalone, outside the panel
 `libcosmic` is pinned to the revision COSMIC 1.5.0 was built against. Bump the
 `rev` in `Cargo.toml` when targeting a newer COSMIC epoch.
 
-## Why shell out to the CLI?
+## How it talks to the daemon
 
-`tailscale status --json` is a documented, stable shape and needs no auth
-handling. Talking to `/var/run/tailscale/tailscaled.sock` directly is the better
-long-term target — the socket is also the mechanism behind `--operator` — but it
-is not the thing to fight on day one. That move is milestone 3.
+Reads come from the event bus, writes go through the CLI.
+
+Cometail subscribes to `/localapi/v0/watch-ipn-bus` on
+`/run/tailscale/tailscaled.sock` and uses it as a change signal, so the panel
+reacts the moment something happens rather than up to 5 s later. Reading is
+permitted unconditionally over that socket, so this works whether or not the
+operator is set. If the socket is unreachable the applet falls back to polling
+every 5 s and says so in the log.
+
+Peers still come from `tailscale status --json`. The bus can deliver them, but
+only as a `NetMap` of `tailcfg.Node`, the daemon's internal representation, from
+which `Online` and `ExitNodeOption` would have to be re-derived the way
+`ipnlocal` does internally. Upstream describes the LocalAPI as "not necessarily
+stable and subject to changes between releases", and that derivation is the part
+most likely to drift, so the netmap is deliberately not requested and the
+curated `PeerStatus` shape is used instead.
+
+Writes go through the CLI for the same reason: `tailscale up`, `down` and `set`
+are the documented interface, and `set` only touches the preferences named on
+the command line.
 
 ## License
 
