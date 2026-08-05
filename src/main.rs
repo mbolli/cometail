@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod localapi;
 mod localize;
 mod tailscale;
 mod window;
