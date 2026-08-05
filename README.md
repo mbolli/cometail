@@ -1,0 +1,84 @@
+# Cometail
+
+A [Tailscale](https://tailscale.com) applet for the [COSMIC](https://system76.com/cosmic) desktop.
+
+A comet is a thing defined by its tail. So is this.
+
+Native libcosmic — no GTK runtime, no tray shim. The daemon already does the
+work; this is only a frontend for it.
+
+> **Beta.** Milestone 1 is read-only: it shows state, it does not change it.
+> See [Status](#status) for what is and is not implemented.
+
+## Status
+
+| | |
+|---|---|
+| ✅ **v0.1 — read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. Polls every 5 s. |
+| ⬜ **v0.2 — control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
+| ⬜ **v0.3 — polish** | Exit node selection, `--accept-dns` toggle, LocalAPI event bus instead of polling. |
+
+### Non-goals
+
+- No login flow. Cometail hands the URL to your browser and lets the daemon do the rest.
+- No ACL or admin console features.
+- No support for anything other than COSMIC.
+
+## Requirements
+
+- COSMIC 1.5 or newer
+- `tailscale` on your `PATH`
+- Rust 1.93 or newer, and `just`
+
+Cometail runs as your user, so `tailscaled` has to accept commands from your
+user. If it does not, run this once:
+
+```sh
+sudo tailscale set --operator=$USER
+```
+
+## Build and install
+
+```sh
+just build
+just prefix=$HOME/.local install   # or: sudo just install
+```
+
+Then add **Tailscale** to a panel or dock in *Settings → Desktop → Panel →
+Configure panel applets*. You may need to log out once for the desktop entry to
+be picked up.
+
+To remove it again:
+
+```sh
+just prefix=$HOME/.local uninstall
+```
+
+### Build dependencies (Fedora)
+
+```sh
+sudo dnf install wayland-devel libxkbcommon-devel systemd-devel expat-devel \
+    fontconfig-devel freetype-devel mesa-libgbm-devel clippy just
+```
+
+## Development
+
+```sh
+just test    # unit tests, including the status JSON fixtures
+just check   # clippy, including pedantic lints
+just run     # run standalone, outside the panel
+```
+
+`libcosmic` is pinned to the revision COSMIC 1.5.0 was built against. Bump the
+`rev` in `Cargo.toml` when targeting a newer COSMIC epoch.
+
+## Why shell out to the CLI?
+
+`tailscale status --json` is a documented, stable shape and needs no auth
+handling. Talking to `/var/run/tailscale/tailscaled.sock` directly is the better
+long-term target — the socket is also the mechanism behind `--operator` — but it
+is not the thing to fight on day one. That move is milestone 3.
+
+## License
+
+GPL-3.0-only
