@@ -73,7 +73,17 @@ reload:
     sleep 2
     cp "$backup" "$config"
     sleep 2
-    pgrep -af '{{bin}}' || { echo "applet did not come back" >&2; exit 1; }
+    # Match argv[0] exactly. `pgrep -f` would also match this recipe's own
+    # shell, whose command line contains the binary name, and so would report
+    # success even when the applet never came back.
+    running=$(ps -eo args --no-headers | awk -v n='{{bin}}' '$1 == n' | wc -l)
+    if [ "$running" -eq 0 ]; then
+        echo "{{bin}} did not come back" >&2
+        exit 1
+    fi
+    # cosmic-panel runs one instance per panel surface, so more than one is
+    # expected rather than a sign of a leak.
+    echo "{{bin}}: $running instance(s) running"
 
 # Build, install to ~/.local, and restart it in the panel
 dev: build
