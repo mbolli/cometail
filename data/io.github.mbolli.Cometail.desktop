@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Tailscale
+Comment=Show Tailscale connection state and tailnet peers
+Type=Application
+Exec=cosmic-applet-tailscale
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Tailscale;VPN;Network;Mesh;
+Icon=io.github.mbolli.Cometail-symbolic
+StartupNotify=true
+NoDisplay=true
+X-CosmicApplet=true
+X-CosmicShrinkable=true
+X-HostWaylandDisplay=true
+X-CosmicHoverPopup=Auto
