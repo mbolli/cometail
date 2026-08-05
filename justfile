@@ -12,6 +12,9 @@ bin-dst := base-dir / 'bin' / bin
 desktop-src := 'data' / appid + '.desktop'
 desktop-dst := base-dir / 'share' / 'applications' / appid + '.desktop'
 
+metainfo-src := 'data' / appid + '.metainfo.xml'
+metainfo-dst := base-dir / 'share' / 'metainfo' / appid + '.metainfo.xml'
+
 icons-src := 'data' / 'icons'
 icons-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
 
@@ -24,7 +27,9 @@ run *args:
     cargo run {{args}}
 
 check *args:
-    cargo clippy --all-features {{args}} -- -W clippy::pedantic
+    cargo clippy --all-targets {{args}} -- -W clippy::pedantic
+    appstreamcli validate --no-net {{metainfo-src}}
+    desktop-file-validate {{desktop-src}}
 
 test *args:
     cargo test {{args}}
@@ -33,12 +38,13 @@ test *args:
 install:
     install -Dm0755 {{bin-src}} {{bin-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
+    install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
     for icon in {{icons-src}}/*.svg; do \
         install -Dm0644 "$icon" "{{icons-dst}}/$(basename "$icon")"; \
     done
 
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}}
+    rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}}
     rm -f {{icons-dst}}/{{appid}}*.svg
 
 panel-config := env('HOME') / '.config/cosmic/com.system76.CosmicPanel.Panel/v1/plugins_wings'

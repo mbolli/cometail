@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.mbolli.Cometail</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <project_group>COSMIC</project_group>
+
+  <name>Cometail</name>
+  <summary>Tailscale applet for the COSMIC desktop</summary>
+
+  <developer id="io.github.mbolli">
+    <name>Michael Bolli</name>
+  </developer>
+
+  <url type="homepage">https://github.com/mbolli/cometail</url>
+  <url type="bugtracker">https://github.com/mbolli/cometail/issues</url>
+  <url type="vcs-browser">https://github.com/mbolli/cometail</url>
+
+  <description>
+    <p>
+      A native libcosmic panel applet for Tailscale. The daemon already does the
+      work; this is a frontend for it, with no GTK runtime and no tray shim.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Connection state shown on the panel icon by both colour and shape</li>
+      <li>Connect and disconnect from the tailnet</li>
+      <li>Device list with name, Tailscale address, OS and online status</li>
+      <li>Copy a device's Tailscale address or MagicDNS name</li>
+      <li>Exit node selection</li>
+      <li>Toggle for accepting the tailnet's DNS configuration</li>
+      <li>Updates driven by the Tailscale event bus rather than polling</li>
+    </ul>
+    <p>
+      Connecting and disconnecting requires that tailscaled accepts commands
+      from your user account. If it does not, the applet says so and shows the
+      command that fixes it.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.mbolli.Cometail.desktop</launchable>
+  <icon type="stock">io.github.mbolli.Cometail</icon>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/mbolli/cometail/main/docs/popup.png</image>
+      <caption>The Cometail popup, showing the tailnet and its devices</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/mbolli/cometail/main/docs/panel.png</image>
+      <caption>Cometail in the COSMIC panel</caption>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+  </categories>
+
+  <keywords>
+    <keyword>Tailscale</keyword>
+    <keyword>VPN</keyword>
+    <keyword>Network</keyword>
+    <keyword>COSMIC</keyword>
+  </keywords>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.3.0" date="2026-08-05">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

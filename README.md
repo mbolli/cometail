@@ -109,10 +109,12 @@ sudo dnf install wayland-devel libxkbcommon-devel systemd-devel expat-devel \
 
 ```sh
 just test      # unit tests
-just check     # clippy, including pedantic lints
+just check     # clippy pedantic, plus AppStream and desktop entry validation
 just run       # run standalone, outside the panel
 just dev       # build, install to ~/.local, restart it in the panel
 ```
+
+Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
 `libcosmic` is pinned to the revision COSMIC 1.5.0 was built against. Bump the
 `rev` in `Cargo.toml` when targeting a newer COSMIC epoch.

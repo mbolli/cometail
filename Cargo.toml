@@ -2,9 +2,14 @@
 name = "cometail"
 version = "0.3.0"
 edition = "2024"
+rust-version = "1.93"
 license = "GPL-3.0-only"
 description = "Tailscale applet for the COSMIC desktop"
 repository = "https://github.com/mbolli/cometail"
+homepage = "https://github.com/mbolli/cometail"
+readme = "README.md"
+keywords = ["tailscale", "cosmic", "applet", "vpn", "wireguard"]
+categories = ["gui", "network-programming"]
 
 [[bin]]
 name = "cosmic-applet-tailscale"
