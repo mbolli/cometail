@@ -129,11 +129,18 @@ cargo update -p libcosmic --precise <commit>
 ### Packaging
 
 ```sh
+sudo dnf install rpm-build rpmdevtools copr-cli cargo-vendor-filterer
+
 just vendor    # tarball of all dependencies, for a network-free RPM build
 just srpm      # source RPM, then: copr-cli build <project> <srpm>
 ```
 
 The spec lives in [packaging/cometail.spec](packaging/cometail.spec).
+
+Vendoring is filtered to Linux targets. Plain `cargo vendor` takes everything in
+the lockfile whatever the platform, and two thirds of that is Windows bindings
+and prebuilt `winapi` import libraries, which a Wayland applet never compiles.
+Filtering takes the archive from 118 MB to 49 MB.
 
 ## How it talks to the daemon
 

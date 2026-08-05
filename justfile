@@ -111,9 +111,22 @@ vendor:
     # libcosmic and its friends are git dependencies rather than published
     # crates, so there is nothing for Fedora's usual rust2rpm path to work
     # with, and the RPM build has no network. Hence vendoring up front.
+    #
+    # Filtered by target because plain `cargo vendor` takes everything in the
+    # lockfile regardless of platform. Two thirds of that is Windows bindings
+    # and prebuilt winapi import libraries, plus macOS and wasm crates, none of
+    # which a Wayland applet ever compiles. Filtering cuts the archive from
+    # 118 MB to 49 MB.
+    if ! command -v cargo-vendor-filterer >/dev/null; then
+        echo "cargo-vendor-filterer not found: sudo dnf install cargo-vendor-filterer" >&2
+        exit 1
+    fi
     staging="$(mktemp -d)"
     trap 'rm -rf "$staging"' EXIT
-    cargo vendor "$staging/vendor" > "$staging/generated-config.toml"
+    cargo vendor-filterer \
+        --platform=x86_64-unknown-linux-gnu \
+        --platform=aarch64-unknown-linux-gnu \
+        "$staging/vendor" > "$staging/generated-config.toml"
     mkdir -p "$staging/.cargo"
     # cargo prints an absolute path; the archive is extracted at the source root.
     sed 's|^directory = .*|directory = "vendor"|' "$staging/generated-config.toml" \
