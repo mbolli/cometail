@@ -7,7 +7,11 @@
 //! socket permission dance for us. Moving to the `LocalAPI` is a later milestone.
 
 use serde::{Deserialize, Deserializer};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+
+/// `up` has to reach the control plane, so it gets more room than a local
+/// query would need, but never enough to wedge the popup.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Go marshals nil maps and slices as `null`, so every collection field has to
 /// tolerate an explicit null in addition to being absent.
@@ -159,10 +163,15 @@ impl From<String> for BackendState {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// No `tailscale` binary on `PATH`.
     NotInstalled,
+    /// `tailscaled` will not take orders from this user account. Fixed once
+    /// with `sudo tailscale set --operator=$USER`.
+    PermissionDenied,
+    /// The daemon did not settle within [`COMMAND_TIMEOUT`].
+    TimedOut,
     /// The command ran but we could not make sense of the outcome.
     Command(String),
 }
@@ -171,8 +180,32 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotInstalled => f.write_str("tailscale not found on PATH"),
+            Self::PermissionDenied => f.write_str("no permission to manage tailscale"),
+            Self::TimedOut => f.write_str("tailscale did not respond in time"),
             Self::Command(message) => f.write_str(message),
         }
+    }
+}
+
+impl Error {
+    /// Sort a failed command's stderr into something the popup can act on.
+    ///
+    /// The operator wording is taken verbatim from the strings the CLI ships,
+    /// so this matches on what `tailscale` actually prints rather than on a
+    /// guess at the phrasing.
+    fn from_stderr(stderr: &str) -> Self {
+        if stderr.contains("No permission to manage Tailscale")
+            || stderr.contains("Access denied")
+            || stderr.contains("--operator")
+        {
+            return Self::PermissionDenied;
+        }
+
+        Self::Command(if stderr.is_empty() {
+            "tailscale command failed".to_string()
+        } else {
+            stderr.to_string()
+        })
     }
 }
 
@@ -196,13 +229,70 @@ pub async fn status() -> Result<Status, Error> {
         Err(parse_error) => {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
-            Err(Error::Command(if stderr.is_empty() {
-                format!("could not parse tailscale status: {parse_error}")
+            Err(if stderr.is_empty() {
+                Error::Command(format!("could not parse tailscale status: {parse_error}"))
             } else {
-                stderr
-            }))
+                Error::from_stderr(&stderr)
+            })
         }
     }
+}
+
+/// Connect to the tailnet.
+///
+/// Deliberately passes no flags at all. A bare `tailscale up` is a documented
+/// special case in the CLI that brings the network up without touching
+/// preferences; the moment any flag is present, including `--timeout`, the
+/// settings-revert check kicks in and refuses unless every non-default flag is
+/// re-stated. That is why the timeout below is enforced on our side.
+///
+/// Only valid once logged in. While the backend is in `NeedsLogin` the CLI
+/// would block on an interactive login, so the popup opens the auth URL in a
+/// browser instead.
+pub async fn up() -> Result<(), Error> {
+    run(&["up"]).await
+}
+
+/// Disconnect from the tailnet, leaving the login intact.
+pub async fn down() -> Result<(), Error> {
+    run(&["down"]).await
+}
+
+async fn run(args: &[&str]) -> Result<(), Error> {
+    let mut child = tokio::process::Command::new("tailscale")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => Error::NotInstalled,
+            _ => Error::Command(err.to_string()),
+        })?;
+
+    // Taken before waiting so the pipe can still be drained afterwards. These
+    // commands emit a line or two at most, so filling the pipe is not a concern.
+    let mut stderr = child.stderr.take();
+
+    let status = match tokio::time::timeout(COMMAND_TIMEOUT, child.wait()).await {
+        Ok(result) => result.map_err(|err| Error::Command(err.to_string()))?,
+        Err(_elapsed) => {
+            let _ = child.kill().await;
+            return Err(Error::TimedOut);
+        }
+    };
+
+    if status.success() {
+        return Ok(());
+    }
+
+    let mut message = String::new();
+    if let Some(stderr) = stderr.as_mut() {
+        use tokio::io::AsyncReadExt;
+        let _ = stderr.read_to_string(&mut message).await;
+    }
+
+    Err(Error::from_stderr(message.trim()))
 }
 
 #[cfg(test)]
@@ -288,6 +378,37 @@ mod tests {
     fn keeps_unknown_backend_states() {
         let state: BackendState = serde_json::from_str(r#""SomethingNew""#).unwrap();
         assert_eq!(state, BackendState::Unknown("SomethingNew".into()));
+    }
+
+    #[test]
+    fn recognises_the_operator_error() {
+        // Verbatim from the strings the tailscale 1.98 binary ships.
+        let stderr = "No permission to manage Tailscale. Set operator by running:\n\
+                      sudo tailscale set --operator=$USER\n\
+                      See https://tailscale.com/s/cli-operator for more information.";
+
+        assert_eq!(Error::from_stderr(stderr), Error::PermissionDenied);
+
+        // What `tailscale up` actually prints on 1.98 when the caller is
+        // neither root nor the operator. Note it is a different wording from
+        // the one above, which is why the check is not a single exact match.
+        let observed = "Access denied: prefs write access denied\n\n\
+                        Use 'sudo tailscale up'.\n\
+                        To not require root, use 'sudo tailscale set --operator=$USER' once.";
+
+        assert_eq!(Error::from_stderr(observed), Error::PermissionDenied);
+    }
+
+    #[test]
+    fn keeps_unrecognised_stderr_verbatim() {
+        assert_eq!(
+            Error::from_stderr("something else went wrong"),
+            Error::Command("something else went wrong".into())
+        );
+        assert_eq!(
+            Error::from_stderr(""),
+            Error::Command("tailscale command failed".into())
+        );
     }
 
     #[test]
