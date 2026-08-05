@@ -116,8 +116,24 @@ just dev       # build, install to ~/.local, restart it in the panel
 
 Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
-`libcosmic` is pinned to the revision COSMIC 1.5.0 was built against. Bump the
-`rev` in `Cargo.toml` when targeting a newer COSMIC epoch.
+`libcosmic` is pinned to the revision COSMIC 1.5.0 was built against, in
+`Cargo.lock` rather than in `Cargo.toml`. Pinning a `rev` in the manifest looks
+tidier but leaves transitive dependencies resolving a second copy of libcosmic
+at HEAD, which compiles five crates twice and makes `cargo vendor` refuse. To
+target a newer COSMIC epoch:
+
+```sh
+cargo update -p libcosmic --precise <commit>
+```
+
+### Packaging
+
+```sh
+just vendor    # tarball of all dependencies, for a network-free RPM build
+just srpm      # source RPM, then: copr-cli build <project> <srpm>
+```
+
+The spec lives in [packaging/cometail.spec](packaging/cometail.spec).
 
 ## How it talks to the daemon
 

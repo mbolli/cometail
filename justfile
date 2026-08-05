@@ -1,4 +1,5 @@
 name := 'cometail'
+version := '0.1.0'
 appid := 'io.github.mbolli.Cometail'
 bin := 'cosmic-applet-tailscale'
 
@@ -63,16 +64,15 @@ uninstall:
 
 panel-config := env('HOME') / '.config/cosmic/com.system76.CosmicPanel.Panel/v1/plugins_wings'
 
-# Restart the applet in the running panel so it picks up a new binary.
-#
-# Killing the process is not enough: cosmic-panel launches applets when its
-# config loads, not when a child exits, so a killed applet simply stays gone.
-# Rewriting the config with identical bytes is also ignored, the watcher
-# compares content. Only a real change triggers a reload, hence remove the
-# entry, let the panel notice, then put it back.
+# Restart the applet in the running panel so it picks up a new binary
 reload:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Killing the process is not enough: cosmic-panel launches applets when
+    # its config loads, not when a child exits, so a killed applet stays
+    # gone. Rewriting the config with identical bytes is ignored too, the
+    # watcher compares content. Only a real change triggers a reload, hence
+    # remove the entry, let the panel notice, then put it back.
     config="{{panel-config}}"
     if ! grep -q '{{appid}}' "$config"; then
         echo "{{appid}} is not in $config; add the applet to the panel first" >&2
@@ -102,5 +102,39 @@ dev: build
     just prefix=$HOME/.local install
     just reload
 
+vendor-archive := name + '-' + version + '-vendor.tar.zst'
+
+# Produce the vendored-dependency tarball the RPM build consumes
+vendor:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # libcosmic and its friends are git dependencies rather than published
+    # crates, so there is nothing for Fedora's usual rust2rpm path to work
+    # with, and the RPM build has no network. Hence vendoring up front.
+    staging="$(mktemp -d)"
+    trap 'rm -rf "$staging"' EXIT
+    cargo vendor "$staging/vendor" > "$staging/generated-config.toml"
+    mkdir -p "$staging/.cargo"
+    # cargo prints an absolute path; the archive is extracted at the source root.
+    sed 's|^directory = .*|directory = "vendor"|' "$staging/generated-config.toml" \
+        > "$staging/.cargo/config.toml"
+    rm -f "$staging/generated-config.toml"
+    tar --zstd -C "$staging" -cf '{{vendor-archive}}' vendor .cargo
+    ls -lh '{{vendor-archive}}'
+
+# Build a source RPM, ready for `copr-cli build <project> <srpm>`
+srpm: vendor
+    #!/usr/bin/env bash
+    set -euo pipefail
+    top="$(rpm --eval %_topdir)"
+    mkdir -p "$top"/{SOURCES,SPECS,SRPMS}
+    git archive --format=tar.gz --prefix='{{name}}-{{version}}/' \
+        -o "$top/SOURCES/{{name}}-{{version}}.tar.gz" HEAD
+    cp '{{vendor-archive}}' "$top/SOURCES/"
+    rpmbuild -bs packaging/{{name}}.spec
+    ls -lh "$top"/SRPMS/{{name}}-{{version}}*.src.rpm
+
 clean:
     cargo clean
+    rm -rf vendor .cargo
+    rm -f {{name}}-*-vendor.tar.zst

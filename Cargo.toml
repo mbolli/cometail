@@ -16,8 +16,12 @@ name = "cosmic-applet-tailscale"
 path = "src/main.rs"
 
 [dependencies]
-# Pinned to the revision COSMIC 1.5.0 (cosmic-applets epoch-1.5.0) was built against.
-libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "511384f6206527cf87369da67a9164831afbabef", default-features = false, features = [
+# Deliberately unpinned here, with the exact commit fixed in Cargo.lock instead.
+# Transitive dependencies (cosmic-panel-config, cosmic-settings-config) ask for
+# cosmic-config from this same URL without a rev; pinning here would leave them
+# resolving a second copy of libcosmic at HEAD, compiling five crates twice and
+# making `cargo vendor` refuse. The lockfile is the right place to pin a binary.
+libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false, features = [
     "applet",
     "applet-token",
     "dbus-config",
