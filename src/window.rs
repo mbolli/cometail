@@ -38,8 +38,14 @@ pub struct Window {
     /// Last status we managed to read. Kept across failures so a transient
     /// error does not blank out the peer list.
     status: Option<Status>,
-    /// Last failure from either the poll or a command, shown as a banner.
-    error: Option<tailscale::Error>,
+    /// Failure from the last poll. Cleared as soon as a poll succeeds.
+    poll_error: Option<tailscale::Error>,
+    /// Failure from the last `up`/`down`. Deliberately outlives the poll that
+    /// follows it: that poll succeeds (reading status needs no privileges even
+    /// when writing prefs does), so clearing on poll success would wipe the
+    /// message within a frame of it appearing. Cleared when the user tries
+    /// again or reopens the popup.
+    action_error: Option<tailscale::Error>,
     /// Target state while `up`/`down` is in flight. Drives the toggle
     /// optimistically and stops it being fired twice.
     pending: Option<bool>,
@@ -78,7 +84,8 @@ impl cosmic::Application for Window {
             core,
             popup: None,
             status: None,
-            error: None,
+            poll_error: None,
+            action_error: None,
             pending: None,
             flash: None,
         };
@@ -104,6 +111,7 @@ impl cosmic::Application for Window {
                 let new_id = Id::unique();
                 self.popup = Some(new_id);
                 self.flash = None;
+                self.action_error = None;
 
                 let popup_settings = self.core.applet.get_popup_settings(
                     self.core.main_window_id().unwrap(),
@@ -128,15 +136,15 @@ impl cosmic::Application for Window {
             }
             Message::StatusFetched(Ok(status)) => {
                 self.status = Some(*status);
-                self.error = None;
+                self.poll_error = None;
             }
             Message::StatusFetched(Err(error)) => {
                 tracing::warn!("tailscale status failed: {error}");
-                self.error = Some(error);
+                self.poll_error = Some(error);
             }
             Message::SetConnected(connect) => {
                 self.pending = Some(connect);
-                self.error = None;
+                self.action_error = None;
 
                 return cosmic::task::future(async move {
                     let result = if connect {
@@ -153,7 +161,7 @@ impl cosmic::Application for Window {
 
                 if let Err(error) = result {
                     tracing::warn!("tailscale command failed: {error}");
-                    self.error = Some(error);
+                    self.action_error = Some(error);
                 }
 
                 // Either way the daemon's idea of the world just changed.
@@ -196,11 +204,12 @@ impl cosmic::Application for Window {
             if let Some(element) = sign_in(status) {
                 content = content.push(element);
             }
-        } else if self.error.is_none() {
+        } else if self.poll_error.is_none() {
             content = content.push(padded_control(text::body(fl!("loading"))));
         }
 
-        if let Some(error) = &self.error {
+        // The action error wins: it is the one the user just caused.
+        if let Some(error) = self.action_error.as_ref().or(self.poll_error.as_ref()) {
             content = content.push(error_banner(error, space_xxxs));
         }
 
@@ -225,7 +234,13 @@ impl cosmic::Application for Window {
 
 impl Window {
     fn icon_name(&self) -> &'static str {
-        if self.error.as_ref() == Some(&tailscale::Error::PermissionDenied) {
+        // A denied command is a standing condition, not a transient blip, so
+        // the panel icon reflects it too.
+        let denied = |error: &Option<tailscale::Error>| {
+            error.as_ref() == Some(&tailscale::Error::PermissionDenied)
+        };
+
+        if denied(&self.poll_error) || denied(&self.action_error) {
             return ICON_ATTENTION;
         }
 
