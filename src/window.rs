@@ -16,7 +16,7 @@ use cosmic::{
         window::Id,
     },
     theme,
-    widget::{container, divider, scrollable, text, toggler},
+    widget::{container, divider, dropdown, scrollable, text, toggler},
 };
 use std::time::Duration;
 
@@ -51,6 +51,13 @@ pub struct Window {
     pending: Option<bool>,
     /// Transient "Copied …" confirmation, cleared on the next poll.
     flash: Option<String>,
+    /// Whether the tailnet's DNS config is being applied. Read from a separate
+    /// command, so it is fetched when the popup opens rather than every tick.
+    accept_dns: Option<bool>,
+    /// Target value while `set --accept-dns` is in flight.
+    pending_dns: Option<bool>,
+    /// Set while `set --exit-node` is in flight, to hold the dropdown steady.
+    exit_node_busy: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +70,10 @@ pub enum Message {
     ConnectionChanged(Result<(), tailscale::Error>),
     Copy(String),
     SignIn(String),
+    AcceptDnsFetched(Result<bool, tailscale::Error>),
+    SetAcceptDns(bool),
+    SelectExitNode(usize),
+    SettingChanged(Result<(), tailscale::Error>),
 }
 
 impl cosmic::Application for Window {
@@ -88,6 +99,9 @@ impl cosmic::Application for Window {
             action_error: None,
             pending: None,
             flash: None,
+            accept_dns: None,
+            pending_dns: None,
+            exit_node_busy: false,
         };
 
         (window, fetch_status())
@@ -123,7 +137,7 @@ impl cosmic::Application for Window {
 
                 // Opening the popup is also the moment the user cares most about
                 // the state being current, so refresh instead of waiting for the tick.
-                return Task::batch([get_popup(popup_settings), fetch_status()]);
+                return Task::batch([get_popup(popup_settings), fetch_status(), fetch_dns()]);
             }
             Message::PopupClosed(id) => {
                 if self.popup == Some(id) {
@@ -176,6 +190,34 @@ impl cosmic::Application for Window {
                 browser.arg(url);
                 tokio::spawn(cosmic::process::spawn(browser));
             }
+            Message::AcceptDnsFetched(Ok(enabled)) => {
+                self.accept_dns = Some(enabled);
+                self.pending_dns = None;
+            }
+            Message::AcceptDnsFetched(Err(error)) => {
+                tracing::warn!("tailscale dns status failed: {error}");
+                self.pending_dns = None;
+            }
+            Message::SetAcceptDns(accept) => {
+                self.pending_dns = Some(accept);
+                self.action_error = None;
+
+                return cosmic::task::future(async move {
+                    Message::SettingChanged(tailscale::set_accept_dns(accept).await)
+                });
+            }
+            Message::SelectExitNode(index) => return self.select_exit_node(index),
+            Message::SettingChanged(result) => {
+                self.exit_node_busy = false;
+
+                if let Err(error) = result {
+                    tracing::warn!("tailscale set failed: {error}");
+                    self.action_error = Some(error);
+                    self.pending_dns = None;
+                }
+
+                return Task::batch([fetch_status(), fetch_dns()]);
+            }
         }
 
         Task::none()
@@ -218,6 +260,7 @@ impl cosmic::Application for Window {
         }
 
         if let Some(status) = &self.status {
+            content = content.push(self.settings(status, space_xxxs));
             content = content.push(self.peer_list(status, space_xxxs));
         }
 
@@ -312,6 +355,80 @@ impl Window {
         }
 
         rows.into()
+    }
+
+    /// Dropdown index 0 is the "none" entry, so the candidate list is offset
+    /// by one and index 0 clears the exit node.
+    fn select_exit_node(&mut self, index: usize) -> app::Task<Message> {
+        let Some(status) = self.status.as_ref() else {
+            return Task::none();
+        };
+
+        let node = index
+            .checked_sub(1)
+            .and_then(|index| status.exit_node_options().get(index).copied())
+            .map(|peer| peer.display_name().to_string());
+
+        self.exit_node_busy = true;
+        self.action_error = None;
+
+        cosmic::task::future(async move {
+            Message::SettingChanged(tailscale::set_exit_node(node.as_deref()).await)
+        })
+    }
+
+    /// Exit node picker and the DNS switch, both of which write preferences
+    /// rather than connection state.
+    fn settings<'a>(&'a self, status: &'a Status, spacing: u16) -> Element<'a, Message> {
+        let candidates = status.exit_node_options();
+
+        let exit_node: Element<'a, Message> = if candidates.is_empty() {
+            // Shown rather than hidden so the capability is discoverable on a
+            // tailnet where nobody has run `tailscale set --advertise-exit-node`.
+            padded_control(
+                column![
+                    text::body(fl!("exit-node")),
+                    text::caption(fl!("no-exit-nodes")),
+                ]
+                .spacing(spacing),
+            )
+            .into()
+        } else {
+            let mut labels = Vec::with_capacity(candidates.len() + 1);
+            labels.push(fl!("exit-node-none"));
+            labels.extend(
+                candidates
+                    .iter()
+                    .map(|peer| peer.display_name().to_string()),
+            );
+
+            let selected = status.active_exit_node().and_then(|active| {
+                candidates
+                    .iter()
+                    .position(|peer| peer.id == active.id)
+                    .map(|index| index + 1)
+            });
+
+            let picker = dropdown(labels, Some(selected.unwrap_or(0)), Message::SelectExitNode);
+
+            padded_control(
+                column![text::body(fl!("exit-node")), picker].spacing(spacing),
+            )
+            .into()
+        };
+
+        let mut dns = toggler(self.pending_dns.or(self.accept_dns).unwrap_or(false))
+            .label(fl!("accept-dns"))
+            .text_size(14)
+            .width(Length::Fill);
+
+        // Withheld until the first read lands, so the switch never shows a
+        // guess the daemon has not confirmed.
+        if self.accept_dns.is_some() && self.pending_dns.is_none() && !self.exit_node_busy {
+            dns = dns.on_toggle(Message::SetAcceptDns);
+        }
+
+        column![separator(), exit_node, padded_control(dns)].into()
     }
 
     fn peer_list<'a>(&'a self, status: &'a Status, spacing: u16) -> Element<'a, Message> {
@@ -462,6 +579,10 @@ fn state_label(state: &BackendState) -> String {
         BackendState::NoState => fl!("state-unknown"),
         BackendState::Unknown(raw) => raw.clone(),
     }
+}
+
+fn fetch_dns() -> app::Task<Message> {
+    cosmic::task::future(async { Message::AcceptDnsFetched(tailscale::accept_dns().await) })
 }
 
 fn fetch_status() -> app::Task<Message> {

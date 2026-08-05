@@ -24,3 +24,7 @@ state-stopped = Disconnected
 state-needs-login = Signed out
 state-needs-machine-auth = Waiting for approval
 state-unknown = Unknown
+
+exit-node-none = None
+no-exit-nodes = No device in this tailnet is advertising itself as an exit node.
+accept-dns = Use Tailscale DNS
