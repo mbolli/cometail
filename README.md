@@ -1,35 +1,42 @@
 # Cometail
 
-A [Tailscale](https://tailscale.com) applet for the [COSMIC](https://system76.com/cosmic) desktop.
+[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.93%2B-orange.svg)](https://www.rust-lang.org)
+[![COSMIC](https://img.shields.io/badge/COSMIC-1.5-8839ef.svg)](https://system76.com/cosmic)
+[![Status](https://img.shields.io/badge/status-beta-yellow.svg)](#alternatives)
+
+A [Tailscale](https://tailscale.com) applet for the
+[COSMIC](https://system76.com/cosmic) desktop.
 
 A comet is a thing defined by its tail. So is this.
 
 Native libcosmic: no GTK runtime, no tray shim. The daemon already does the
 work, this is only a frontend for it.
 
-> **Beta.** See [Status](#status) for what is and is not implemented.
-
-## Screenshots
-
 <img src="docs/panel.png" alt="Cometail in the COSMIC panel, a comet with a green status dot" width="430">
 
 <img src="docs/popup.png" alt="The Cometail popup: tailnet header with a connect toggle, exit node picker, Tailscale DNS switch and the device list" width="360">
 
-The panel icon carries a coloured dot: green connected, amber when the daemon
-needs attention, muted when disconnected. The comet itself changes shape too, so
-the state is readable without relying on colour. Tailnet name and Tailscale
-addresses are blurred in the popup shot.
+## Features
 
-## Status
+- **Connection state at a glance.** The panel icon carries a coloured dot,
+  green connected, amber when the daemon needs attention, muted when
+  disconnected. The comet changes shape too, so state is readable without
+  relying on colour.
+- **Connect and disconnect** from the popup.
+- **Your tailnet at a glance.** Devices listed with name, address, OS and
+  online status, online first.
+- **Copy addresses.** Click a device for its Tailscale address, or the `DNS`
+  button for its MagicDNS name.
+- **Exit node selection**, when a device on your tailnet advertises one.
+- **Tailscale DNS** on and off, which matters if you run a second VPN alongside.
+- **Event driven.** Changes made anywhere, including `tailscale down` in a
+  terminal, show up immediately rather than on a timer.
+- **Says what is wrong.** Missing permissions are named, with the command to
+  fix them, rather than failing silently.
 
-| | |
-|---|---|
-| ✅ **v0.1, read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. |
-| ✅ **v0.2, control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
-| ✅ **v0.3, polish** | Exit node selection, a `--accept-dns` toggle, and LocalAPI event bus instead of polling. |
-
-To see the exit node picker with something in it, a device on your tailnet has
-to advertise itself and be approved in the admin console:
+For the exit node picker to have anything in it, a device on your tailnet has to
+advertise itself and be approved in the admin console:
 
 ```sh
 tailscale set --advertise-exit-node    # on the device that will be the exit node
@@ -37,34 +44,44 @@ tailscale set --advertise-exit-node    # on the device that will be the exit nod
 
 Until then the popup says so rather than showing an empty dropdown.
 
-### Non-goals
+## Alternatives
 
-- No login flow. Cometail hands the URL to your browser and lets the daemon do the rest.
-- No ACL or admin console features.
-- No support for anything other than COSMIC.
+[gui-scale-applet](https://github.com/cosmic-utils/gui-scale-applet) is a more
+complete Tailscale applet for COSMIC, actively maintained under the
+`cosmic-utils` organisation, with Taildrop support, a tabbed interface and a
+Flatpak release. If you want the fullest option, use that one.
+
+Cometail is smaller and differs in two deliberate ways. It runs without
+`--operator` set, showing status read-only and naming the exact command when a
+write is denied. And it keeps device data on the curated shape from
+`tailscale status --json` rather than deriving it from the daemon's internal
+netmap, which is the part most likely to break on a Tailscale upgrade.
+
+Measured side by side, idle in the panel, the two are within about 4 MB of each
+other and neither uses measurable CPU.
 
 ## Requirements
 
 - COSMIC 1.5 or newer
 - `tailscale` on your `PATH`
-- Rust 1.93 or newer, and `just`
+- Rust 1.93 or newer, and `just`, to build
 
 ### The operator permission
 
 Cometail runs as you, not as root, so `tailscaled` has to accept commands from
-your user account. Reading status usually works without this, but connecting
-and disconnecting does not. Run once:
+your user account. Reading status works without this, but connecting and
+disconnecting does not. Run once:
 
 ```sh
 sudo tailscale set --operator=$USER
 ```
 
-Without it, the popup says so explicitly and shows you that command rather than
-failing silently. Note that the socket being world-writable is not sufficient
-on its own: `tailscaled` checks the caller's credentials separately for writes,
-so `status` can succeed while `up` and `down` are denied.
+Without it the popup says so explicitly and shows you that command. Note that a
+world-writable socket is not sufficient on its own: `tailscaled` checks the
+caller's credentials separately for writes, so `status` can succeed while `up`
+and `down` are denied.
 
-## Build and install
+## Install
 
 ```sh
 just build
@@ -91,9 +108,10 @@ sudo dnf install wayland-devel libxkbcommon-devel systemd-devel expat-devel \
 ## Development
 
 ```sh
-just test    # unit tests, including the status JSON fixtures
-just check   # clippy, including pedantic lints
-just run     # run standalone, outside the panel
+just test      # unit tests
+just check     # clippy, including pedantic lints
+just run       # run standalone, outside the panel
+just dev       # build, install to ~/.local, restart it in the panel
 ```
 
 `libcosmic` is pinned to the revision COSMIC 1.5.0 was built against. Bump the
@@ -105,12 +123,11 @@ Reads come from the event bus, writes go through the CLI.
 
 Cometail subscribes to `/localapi/v0/watch-ipn-bus` on
 `/run/tailscale/tailscaled.sock` and uses it as a change signal, so the panel
-reacts the moment something happens rather than up to 5 s later. Reading is
-permitted unconditionally over that socket, so this works whether or not the
-operator is set. If the socket is unreachable the applet falls back to polling
-every 5 s and says so in the log.
+reacts the moment something happens. Reading is permitted unconditionally over
+that socket, so this works whether or not the operator is set. If the socket is
+unreachable the applet falls back to polling every 5 s and says so in the log.
 
-Peers still come from `tailscale status --json`. The bus can deliver them, but
+Devices still come from `tailscale status --json`. The bus can deliver them, but
 only as a `NetMap` of `tailcfg.Node`, the daemon's internal representation, from
 which `Online` and `ExitNodeOption` would have to be re-derived the way
 `ipnlocal` does internally. Upstream describes the LocalAPI as "not necessarily
@@ -121,6 +138,13 @@ curated `PeerStatus` shape is used instead.
 Writes go through the CLI for the same reason: `tailscale up`, `down` and `set`
 are the documented interface, and `set` only touches the preferences named on
 the command line.
+
+## Non-goals
+
+- No login flow. Cometail hands the URL to your browser and lets the daemon do
+  the rest.
+- No ACL or admin console features.
+- No support for anything other than COSMIC.
 
 ## License
 

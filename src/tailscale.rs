@@ -24,8 +24,8 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// The model mirrors the whole documented `status --json` shape, not just the
-/// parts v0.1 renders, so later milestones do not have to revisit the contract.
+/// Mirrors the whole documented `status --json` shape, not just the parts the
+/// popup renders, so the contract does not need revisiting to add a field.
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Status {
