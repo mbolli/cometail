@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,7 +50,7 @@ jobs:
   metainfo:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install appstream
         run: |
@@ -61,4 +61,15 @@ jobs:
         run: appstreamcli validate --no-net data/io.github.mbolli.Cometail.metainfo.xml
 
       - name: Validate desktop entry
-        run: desktop-file-validate data/io.github.mbolli.Cometail.desktop
+        run: |
+          # "COSMIC" is not in the freedesktop category registry, and Ubuntu's
+          # desktop-file-validate calls that an error while Fedora's calls it a hint.
+          # All 13 stock COSMIC applets use it, cosmic-panel discovers applets by
+          # X-CosmicApplet rather than by category, and this entry is NoDisplay
+          # anyway, so it is kept. Every other error still fails.
+          out=$(desktop-file-validate data/io.github.mbolli.Cometail.desktop || true)
+          echo "$out"
+          if echo "$out" | grep -v 'unregistered value "COSMIC"' | grep -q 'error:'; then
+              exit 1
+          fi
+

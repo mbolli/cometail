@@ -28,10 +28,22 @@ run *args:
 
 # Everything CI enforces, so a green run here means a green run there
 check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo fmt --all --check
     cargo clippy --all-targets {{args}} -- -W clippy::pedantic
     appstreamcli validate --no-net {{metainfo-src}}
-    desktop-file-validate {{desktop-src}}
+    # "COSMIC" is not in the freedesktop category registry, and Ubuntu's
+    # desktop-file-validate calls that an error while Fedora's calls it a hint.
+    # All 13 stock COSMIC applets use it, cosmic-panel discovers applets by
+    # X-CosmicApplet rather than by category, and this entry is NoDisplay
+    # anyway, so it is kept. Every other error still fails.
+    out=$(desktop-file-validate {{desktop-src}} || true)
+    echo "$out"
+    if echo "$out" | grep -v 'unregistered value "COSMIC"' | grep -q 'error:'; then
+        exit 1
+    fi
+
 
 test *args:
     cargo test {{args}}
