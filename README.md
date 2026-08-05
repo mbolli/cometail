@@ -15,7 +15,17 @@ work, this is only a frontend for it.
 |---|---|
 | ✅ **v0.1, read-only** | Panel icon reflects connection state, popup lists tailnet peers with name, IP, OS and online status. Polls every 5 s. |
 | ✅ **v0.2, control** | Toggle connect/disconnect, copy a peer's IP or MagicDNS name, explicit operator-permission diagnostics. |
-| ⬜ **v0.3, polish** | Exit node selection, `--accept-dns` toggle, LocalAPI event bus instead of polling. |
+| ✅ **v0.3, polish** | Exit node selection and a `--accept-dns` toggle. |
+| ⬜ **next** | Replace the 5 s poll with the LocalAPI event bus, once the endpoint has been checked against the tailscale source. |
+
+To see the exit node picker with something in it, a device on your tailnet has
+to advertise itself and be approved in the admin console:
+
+```sh
+tailscale set --advertise-exit-node    # on the device that will be the exit node
+```
+
+Until then the popup says so rather than showing an empty dropdown.
 
 ### Non-goals
 
