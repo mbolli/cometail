@@ -4,6 +4,7 @@
 [![Rust](https://img.shields.io/badge/rust-1.93%2B-orange.svg)](https://www.rust-lang.org)
 [![COSMIC](https://img.shields.io/badge/COSMIC-1.5-8839ef.svg)](https://system76.com/cosmic)
 [![Status](https://img.shields.io/badge/status-beta-yellow.svg)](#alternatives)
+[![COPR](https://img.shields.io/badge/COPR-mbolli%2Fcometail-51a2da.svg)](https://copr.fedorainfracloud.org/coprs/mbolli/cometail/)
 
 A [Tailscale](https://tailscale.com) applet for the
 [COSMIC](https://system76.com/cosmic) desktop.
@@ -82,6 +83,17 @@ caller's credentials separately for writes, so `status` can succeed while `up`
 and `down` are denied.
 
 ## Install
+
+### From COPR (Fedora)
+
+```sh
+sudo dnf copr enable mbolli/cometail
+sudo dnf install cometail
+```
+
+Built for `fedora-44-x86_64`. For anything else, build from source.
+
+### From source
 
 ```sh
 just build
