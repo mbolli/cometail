@@ -10,15 +10,16 @@ use cosmic::{
     applet::{menu_button, padded_control},
     cosmic_theme::Spacing,
     iced::{
-        Alignment, Length, Subscription,
+        Alignment, Background, Border, Length, Subscription,
+        alignment::{Horizontal, Vertical},
         platform_specific::shell::wayland::commands::popup::{destroy_popup, get_popup},
-        widget::{column, row},
+        widget::{Stack, column, row},
         window::Id,
     },
     theme,
-    widget::{container, divider, dropdown, scrollable, text, toggler},
+    widget::{container, divider, dropdown, icon, scrollable, text, toggler},
 };
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 const ID: &str = "io.github.mbolli.Cometail";
 
@@ -32,6 +33,19 @@ const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Keeps the popup from growing past the panel when a tailnet has many peers.
 const PEER_LIST_MAX_HEIGHT: f32 = 320.0;
+
+/// Status dot size as a fraction of the icon, so it scales with panel size.
+const DOT_DIAMETER_RATIO: f32 = 0.4;
+
+/// How far the disconnected dot is faded against the comet's own colour.
+const IDLE_DOT_OPACITY: f32 = 0.45;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DotKind {
+    Connected,
+    Attention,
+    Idle,
+}
 
 pub struct Window {
     core: Core,
@@ -240,9 +254,30 @@ impl cosmic::Application for Window {
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
+        // Built by hand rather than with `applet::icon_button`, which styles
+        // symbolic handles with a single flood colour taken from the theme.
+        // That is what keeps the comet legible on both light and dark panels,
+        // but it also discards any colour in the file, so the status dot has to
+        // be a separate, non-symbolic layer stacked on top.
+        let (width, height) = self.core.applet.suggested_size(true);
+
+        let comet = icon::icon(icon::from_name(self.icon_name()).symbolic(true).size(width).into())
+            .class(theme::Svg::Custom(Rc::new(|theme| {
+                cosmic::iced::widget::svg::Style {
+                    color: Some(theme.cosmic().background(theme.transparent).on.into()),
+                }
+            })))
+            .width(Length::Fixed(f32::from(width)))
+            .height(Length::Fixed(f32::from(height)));
+
+        let content = match self.status_dot() {
+            Some(dot) => Stack::new().push(comet).push(dot).into(),
+            None => Element::from(comet),
+        };
+
         self.core
             .applet
-            .icon_button(self.icon_name())
+            .button_from_element(content, true)
             .on_press_down(Message::TogglePopup)
             .into()
     }
@@ -308,6 +343,66 @@ impl Window {
             Some(BackendState::NeedsLogin | BackendState::NeedsMachineAuth) => ICON_ATTENTION,
             _ => ICON_DISCONNECTED,
         }
+    }
+
+    /// Colour of the state dot, or `None` while we have nothing to report.
+    ///
+    /// Shape still varies with state as well, so the icon stays readable
+    /// without relying on colour alone.
+    fn status_dot(&self) -> Option<Element<'_, Message>> {
+        let denied = |error: &Option<tailscale::Error>| {
+            error.as_ref() == Some(&tailscale::Error::PermissionDenied)
+        };
+
+        let kind = if denied(&self.poll_error) || denied(&self.action_error) {
+            DotKind::Attention
+        } else {
+            match self.status.as_ref().map(|status| &status.backend_state)? {
+                BackendState::Running => DotKind::Connected,
+                BackendState::NeedsLogin | BackendState::NeedsMachineAuth => DotKind::Attention,
+                BackendState::Starting => return None,
+                _ => DotKind::Idle,
+            }
+        };
+
+        let (width, _) = self.core.applet.suggested_size(true);
+        let diameter = (f32::from(width) * DOT_DIAMETER_RATIO).max(4.0);
+
+        let dot = container(cosmic::widget::Space::new().width(diameter).height(diameter)).class(
+            cosmic::theme::Container::custom(move |theme| {
+                let cosmic = theme.cosmic();
+                let colour = match kind {
+                    DotKind::Connected => cosmic.success_color(),
+                    DotKind::Attention => cosmic.warning_color(),
+                    // Muted rather than the plain foreground colour, which is
+                    // exactly the comet's own colour and would read as part of
+                    // the glyph instead of as an "off" indicator.
+                    DotKind::Idle => {
+                        let mut colour = cosmic.background(theme.transparent).on;
+                        colour.alpha *= IDLE_DOT_OPACITY;
+                        colour
+                    }
+                };
+
+                cosmic::iced::widget::container::Style {
+                    background: Some(Background::Color(colour.into())),
+                    border: Border {
+                        radius: (diameter / 2.0).into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
+        );
+
+        Some(
+            container(dot)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Right)
+                .align_y(Vertical::Bottom)
+                .into(),
+        )
     }
 
     /// Whether the connect toggle should read as on. While a command is in
