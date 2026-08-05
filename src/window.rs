@@ -7,7 +7,7 @@ use crate::{
 use cosmic::{
     Element, Task,
     app::{self, Core},
-    applet::padded_control,
+    applet::{menu_button, padded_control},
     cosmic_theme::Spacing,
     iced::{
         Alignment, Length, Subscription,
@@ -16,7 +16,7 @@ use cosmic::{
         window::Id,
     },
     theme,
-    widget::{container, divider, scrollable, text},
+    widget::{container, divider, scrollable, text, toggler},
 };
 use std::time::Duration;
 
@@ -35,14 +35,16 @@ const PEER_LIST_MAX_HEIGHT: f32 = 320.0;
 pub struct Window {
     core: Core,
     popup: Option<Id>,
-    state: State,
-}
-
-enum State {
-    /// Before the first poll has come back.
-    Loading,
-    Ready(Box<Status>),
-    Failed(tailscale::Error),
+    /// Last status we managed to read. Kept across failures so a transient
+    /// error does not blank out the peer list.
+    status: Option<Status>,
+    /// Last failure from either the poll or a command, shown as a banner.
+    error: Option<tailscale::Error>,
+    /// Target state while `up`/`down` is in flight. Drives the toggle
+    /// optimistically and stops it being fired twice.
+    pending: Option<bool>,
+    /// Transient "Copied …" confirmation, cleared on the next poll.
+    flash: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +53,10 @@ pub enum Message {
     PopupClosed(Id),
     Poll,
     StatusFetched(Result<Box<Status>, tailscale::Error>),
+    SetConnected(bool),
+    ConnectionChanged(Result<(), tailscale::Error>),
+    Copy(String),
+    SignIn(String),
 }
 
 impl cosmic::Application for Window {
@@ -71,7 +77,10 @@ impl cosmic::Application for Window {
         let window = Self {
             core,
             popup: None,
-            state: State::Loading,
+            status: None,
+            error: None,
+            pending: None,
+            flash: None,
         };
 
         (window, fetch_status())
@@ -94,6 +103,7 @@ impl cosmic::Application for Window {
 
                 let new_id = Id::unique();
                 self.popup = Some(new_id);
+                self.flash = None;
 
                 let popup_settings = self.core.applet.get_popup_settings(
                     self.core.main_window_id().unwrap(),
@@ -112,11 +122,51 @@ impl cosmic::Application for Window {
                     self.popup = None;
                 }
             }
-            Message::Poll => return fetch_status(),
-            Message::StatusFetched(Ok(status)) => self.state = State::Ready(status),
+            Message::Poll => {
+                self.flash = None;
+                return fetch_status();
+            }
+            Message::StatusFetched(Ok(status)) => {
+                self.status = Some(*status);
+                self.error = None;
+            }
             Message::StatusFetched(Err(error)) => {
                 tracing::warn!("tailscale status failed: {error}");
-                self.state = State::Failed(error);
+                self.error = Some(error);
+            }
+            Message::SetConnected(connect) => {
+                self.pending = Some(connect);
+                self.error = None;
+
+                return cosmic::task::future(async move {
+                    let result = if connect {
+                        tailscale::up().await
+                    } else {
+                        tailscale::down().await
+                    };
+
+                    Message::ConnectionChanged(result)
+                });
+            }
+            Message::ConnectionChanged(result) => {
+                self.pending = None;
+
+                if let Err(error) = result {
+                    tracing::warn!("tailscale command failed: {error}");
+                    self.error = Some(error);
+                }
+
+                // Either way the daemon's idea of the world just changed.
+                return fetch_status();
+            }
+            Message::Copy(value) => {
+                self.flash = Some(fl!("copied", value = value.clone()));
+                return cosmic::iced::clipboard::write(value);
+            }
+            Message::SignIn(url) => {
+                let mut browser = std::process::Command::new("xdg-open");
+                browser.arg(url);
+                tokio::spawn(cosmic::process::spawn(browser));
             }
         }
 
@@ -131,7 +181,6 @@ impl cosmic::Application for Window {
             .into()
     }
 
-
     fn view_window(&self, _id: Id) -> Element<'_, Self::Message> {
         let Spacing {
             space_xxxs,
@@ -139,21 +188,29 @@ impl cosmic::Application for Window {
             ..
         } = theme::active().cosmic().spacing;
 
-        let content: Element<'_, Message> = match &self.state {
-            State::Loading => padded_control(text::body(fl!("loading"))).into(),
-            State::Failed(error) => padded_control(
-                column![
-                    text::body(fl!("unavailable")),
-                    text::caption(match error {
-                        tailscale::Error::NotInstalled => fl!("not-installed"),
-                        tailscale::Error::Command(message) => message.clone(),
-                    }),
-                ]
-                .spacing(space_xxxs),
-            )
-            .into(),
-            State::Ready(status) => ready_view(status, space_xxxs),
-        };
+        let mut content = column![];
+
+        if let Some(status) = &self.status {
+            content = content.push(self.header(status, space_xxxs));
+
+            if let Some(element) = sign_in(status) {
+                content = content.push(element);
+            }
+        } else if self.error.is_none() {
+            content = content.push(padded_control(text::body(fl!("loading"))));
+        }
+
+        if let Some(error) = &self.error {
+            content = content.push(error_banner(error, space_xxxs));
+        }
+
+        for warning in self.status.iter().flat_map(|status| &status.health) {
+            content = content.push(padded_control(text::caption(warning.clone())));
+        }
+
+        if let Some(status) = &self.status {
+            content = content.push(self.peer_list(status, space_xxxs));
+        }
 
         self.core
             .applet
@@ -168,87 +225,123 @@ impl cosmic::Application for Window {
 
 impl Window {
     fn icon_name(&self) -> &'static str {
-        match &self.state {
-            State::Loading => ICON_DISCONNECTED,
-            State::Failed(_) => ICON_ATTENTION,
-            State::Ready(status) => match status.backend_state {
-                BackendState::Running => ICON_CONNECTED,
-                BackendState::NeedsLogin | BackendState::NeedsMachineAuth => ICON_ATTENTION,
-                _ => ICON_DISCONNECTED,
-            },
+        if self.error.as_ref() == Some(&tailscale::Error::PermissionDenied) {
+            return ICON_ATTENTION;
+        }
+
+        match self.status.as_ref().map(|status| &status.backend_state) {
+            Some(BackendState::Running) => ICON_CONNECTED,
+            Some(BackendState::NeedsLogin | BackendState::NeedsMachineAuth) => ICON_ATTENTION,
+            _ => ICON_DISCONNECTED,
         }
     }
-}
 
-fn ready_view(status: &Status, spacing: u16) -> Element<'_, Message> {
-    let heading = status
-        .tailnet_name()
-        .map_or_else(|| fl!("tailnet"), str::to_string);
+    /// Whether the connect toggle should read as on. While a command is in
+    /// flight this is the target rather than the daemon's current answer, so
+    /// the switch does not spring back before the next poll lands.
+    fn is_connected(&self, status: &Status) -> bool {
+        self.pending
+            .unwrap_or(status.backend_state == BackendState::Running)
+    }
 
-    let mut content = column![padded_control(
-        column![
+    fn header<'a>(&'a self, status: &'a Status, spacing: u16) -> Element<'a, Message> {
+        let heading = status
+            .tailnet_name()
+            .map_or_else(|| fl!("tailnet"), str::to_string);
+
+        let labels = column![
             text::body(heading),
             text::caption(state_label(&status.backend_state)),
         ]
         .spacing(spacing)
-    )];
+        .width(Length::Fill);
 
-    if let Some(ip) = status.self_ipv4() {
-        let name = status
-            .self_node
+        // No point offering a switch before the daemon has credentials; that
+        // path is the sign-in button instead.
+        let signed_out = matches!(
+            status.backend_state,
+            BackendState::NeedsLogin | BackendState::NoState
+        );
+
+        let mut switch = toggler(self.is_connected(status)).width(Length::Shrink);
+
+        if !signed_out && self.pending.is_none() {
+            switch = switch.on_toggle(Message::SetConnected);
+        }
+
+        let mut rows = column![padded_control(
+            row![labels, switch].align_y(Alignment::Center)
+        )];
+
+        if let Some(ip) = status.self_ipv4() {
+            let name = status
+                .self_node
+                .as_ref()
+                .map_or_else(String::new, |node| node.display_name().to_string());
+
+            rows = rows.push(
+                menu_button(
+                    row![
+                        text::body(if name.is_empty() {
+                            fl!("this-device")
+                        } else {
+                            name
+                        })
+                        .width(Length::Fill),
+                        text::caption(ip.to_string()),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::Copy(ip.to_string())),
+            );
+        }
+
+        rows.into()
+    }
+
+    fn peer_list<'a>(&'a self, status: &'a Status, spacing: u16) -> Element<'a, Message> {
+        let peers = status.sorted_peers();
+
+        if peers.is_empty() {
+            return column![separator(), padded_control(text::caption(fl!("no-peers")))].into();
+        }
+
+        let caption = self
+            .flash
+            .clone()
+            .unwrap_or_else(|| fl!("peers", count = peers.len().to_string()));
+
+        let magic_dns = status
+            .tailnet
             .as_ref()
-            .map_or_else(String::new, |node| node.display_name().to_string());
+            .is_some_and(|tailnet| tailnet.magic_dns_enabled);
 
-        content = content.push(padded_control(
-            row![
-                text::body(if name.is_empty() {
-                    fl!("this-device")
-                } else {
-                    name
-                })
-                .width(Length::Fill),
-                text::caption(ip.to_string()),
-            ]
-            .align_y(Alignment::Center),
-        ));
-    }
+        let mut list = column![];
+        for peer in peers {
+            list = list.push(peer_row(peer, spacing, magic_dns));
+        }
 
-    if status.backend_state == BackendState::NeedsLogin {
-        content = content.push(padded_control(text::caption(fl!("needs-login"))));
-    }
-
-    for warning in &status.health {
-        content = content.push(padded_control(text::caption(warning.clone())));
-    }
-
-    let peers = status.sorted_peers();
-
-    if peers.is_empty() {
-        return content
-            .push(separator())
-            .push(padded_control(text::caption(fl!("no-peers"))))
-            .into();
-    }
-
-    content = content
-        .push(separator())
-        .push(padded_control(text::caption(fl!(
-            "peers",
-            count = peers.len().to_string()
-        ))));
-
-    let mut list = column![].spacing(spacing);
-    for peer in peers {
-        list = list.push(peer_row(peer, spacing));
-    }
-
-    content
-        .push(
+        column![
+            separator(),
+            padded_control(text::caption(caption)),
             container(scrollable(list))
                 .max_height(PEER_LIST_MAX_HEIGHT)
                 .width(Length::Fill),
-        )
+        ]
         .into()
+    }
+}
+
+fn sign_in(status: &Status) -> Option<Element<'_, Message>> {
+    if status.backend_state != BackendState::NeedsLogin || status.auth_url.is_empty() {
+        return None;
+    }
+
+    Some(
+        menu_button(text::body(fl!("sign-in")))
+            .on_press(Message::SignIn(status.auth_url.clone()))
+            .into(),
+    )
 }
 
 fn separator<'a>() -> Element<'a, Message> {
@@ -261,7 +354,32 @@ fn separator<'a>() -> Element<'a, Message> {
         .into()
 }
 
-fn peer_row(peer: &Peer, spacing: u16) -> Element<'_, Message> {
+fn error_banner<'a>(error: &tailscale::Error, spacing: u16) -> Element<'a, Message> {
+    let detail = match error {
+        tailscale::Error::NotInstalled => fl!("not-installed"),
+        tailscale::Error::PermissionDenied => fl!("operator-required", user = current_user()),
+        tailscale::Error::TimedOut => fl!("timed-out"),
+        tailscale::Error::Command(message) => message.clone(),
+    };
+
+    let heading = if *error == tailscale::Error::PermissionDenied {
+        fl!("no-permission")
+    } else {
+        fl!("unavailable")
+    };
+
+    padded_control(column![text::body(heading), text::caption(detail)].spacing(spacing)).into()
+}
+
+/// Used only to spell out the operator command, so a wrong guess costs a
+/// slightly less copy-pasteable hint rather than anything functional.
+fn current_user() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| "$USER".to_string())
+}
+
+fn peer_row(peer: &Peer, spacing: u16, magic_dns: bool) -> Element<'_, Message> {
     let mut subtitle = String::new();
 
     if let Some(ip) = peer.ipv4() {
@@ -280,7 +398,7 @@ fn peer_row(peer: &Peer, spacing: u16) -> Element<'_, Message> {
         subtitle.push_str(&fl!("exit-node"));
     }
 
-    padded_control(
+    let mut details = menu_button(
         row![
             column![
                 text::body(peer.display_name().to_string()),
@@ -296,6 +414,26 @@ fn peer_row(peer: &Peer, spacing: u16) -> Element<'_, Message> {
         ]
         .align_y(Alignment::Center),
     )
+    .width(Length::Fill);
+
+    // The row copies the address shown in its own subtitle. The trailing button
+    // is the only way to reach the MagicDNS name, so it carries a label rather
+    // than an icon that would just read as a second, ambiguous copy button.
+    if let Some(ip) = peer.ipv4() {
+        details = details.on_press(Message::Copy(ip.to_string()));
+    }
+
+    if !magic_dns || peer.fqdn().is_empty() {
+        return details.into();
+    }
+
+    row![
+        details,
+        menu_button(text::caption(fl!("copy-dns")))
+            .width(Length::Shrink)
+            .on_press(Message::Copy(peer.fqdn().to_string())),
+    ]
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -312,7 +450,5 @@ fn state_label(state: &BackendState) -> String {
 }
 
 fn fetch_status() -> app::Task<Message> {
-    cosmic::task::future(
-        async { Message::StatusFetched(tailscale::status().await.map(Box::new)) },
-    )
+    cosmic::task::future(async { Message::StatusFetched(tailscale::status().await.map(Box::new)) })
 }

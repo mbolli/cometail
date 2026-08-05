@@ -1,12 +1,18 @@
 loading = Checking Tailscale…
 unavailable = Tailscale unavailable
 not-installed = The tailscale command was not found on your PATH.
+timed-out = Tailscale did not respond. The daemon may be stopped or unreachable.
+
+no-permission = No permission to manage Tailscale
+operator-required = Run once to let your user control the daemon: sudo tailscale set --operator={ $user }
 
 tailnet = Tailnet
 this-device = This device
-needs-login = Run `tailscale up` to sign in.
+sign-in = Sign in to Tailscale…
 no-peers = No other devices in this tailnet.
 peers = Devices ({ $count })
+copied = Copied { $value }
+copy-dns = DNS
 
 online = Online
 offline = Offline
