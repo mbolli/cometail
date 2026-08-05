@@ -26,7 +26,9 @@ build *args:
 run *args:
     cargo run {{args}}
 
+# Everything CI enforces, so a green run here means a green run there
 check *args:
+    cargo fmt --all --check
     cargo clippy --all-targets {{args}} -- -W clippy::pedantic
     appstreamcli validate --no-net {{metainfo-src}}
     desktop-file-validate {{desktop-src}}

@@ -79,9 +79,7 @@ pub fn events() -> impl futures::Stream<Item = Event> {
                 }
             },
             Connection::Live(mut bus) => match bus.next_notify().await {
-                Ok(Some(notify)) => {
-                    Some((Event::Notified(notify.prefs), Connection::Live(bus)))
-                }
+                Ok(Some(notify)) => Some((Event::Notified(notify.prefs), Connection::Live(bus))),
                 Ok(None) => {
                     tracing::debug!("localapi bus closed");
                     Some((Event::Unavailable, Connection::Idle))
@@ -114,9 +112,10 @@ impl Bus {
             }
         }
 
-        let mut stream = BufReader::new(stream.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "no tailscaled socket")
-        })?);
+        let mut stream = BufReader::new(
+            stream
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no tailscaled socket"))?,
+        );
 
         // No credentials: on Linux the `LocalAPI` authenticates by peer creds on
         // the socket. The Basic-auth token in the Go client is a macOS and
@@ -150,9 +149,9 @@ impl Bus {
 
             // A payload we cannot parse is not fatal: it still means something
             // changed, which is all this stream promises.
-            return Ok(Some(serde_json::from_slice(&line).unwrap_or(Notify {
-                prefs: None,
-            })));
+            return Ok(Some(
+                serde_json::from_slice(&line).unwrap_or(Notify { prefs: None }),
+            ));
         }
     }
 }

@@ -102,14 +102,14 @@ just prefix=$HOME/.local uninstall
 
 ```sh
 sudo dnf install wayland-devel libxkbcommon-devel systemd-devel expat-devel \
-    fontconfig-devel freetype-devel mesa-libgbm-devel clippy just
+    fontconfig-devel freetype-devel mesa-libgbm-devel clippy rustfmt just
 ```
 
 ## Development
 
 ```sh
 just test      # unit tests
-just check     # clippy pedantic, plus AppStream and desktop entry validation
+just check     # everything CI enforces: fmt, clippy pedantic, AppStream, desktop entry
 just run       # run standalone, outside the panel
 just dev       # build, install to ~/.local, restart it in the panel
 ```

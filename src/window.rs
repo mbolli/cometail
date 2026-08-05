@@ -261,14 +261,19 @@ impl cosmic::Application for Window {
         // be a separate, non-symbolic layer stacked on top.
         let (width, height) = self.core.applet.suggested_size(true);
 
-        let comet = icon::icon(icon::from_name(self.icon_name()).symbolic(true).size(width).into())
-            .class(theme::Svg::Custom(Rc::new(|theme| {
-                cosmic::iced::widget::svg::Style {
-                    color: Some(theme.cosmic().background(theme.transparent).on.into()),
-                }
-            })))
-            .width(Length::Fixed(f32::from(width)))
-            .height(Length::Fixed(f32::from(height)));
+        let comet = icon::icon(
+            icon::from_name(self.icon_name())
+                .symbolic(true)
+                .size(width)
+                .into(),
+        )
+        .class(theme::Svg::Custom(Rc::new(|theme| {
+            cosmic::iced::widget::svg::Style {
+                color: Some(theme.cosmic().background(theme.transparent).on.into()),
+            }
+        })))
+        .width(Length::Fixed(f32::from(width)))
+        .height(Length::Fixed(f32::from(height)));
 
         let content = match self.status_dot() {
             Some(dot) => Stack::new().push(comet).push(dot).into(),
@@ -368,32 +373,35 @@ impl Window {
         let (width, _) = self.core.applet.suggested_size(true);
         let diameter = (f32::from(width) * DOT_DIAMETER_RATIO).max(4.0);
 
-        let dot = container(cosmic::widget::Space::new().width(diameter).height(diameter)).class(
-            cosmic::theme::Container::custom(move |theme| {
-                let cosmic = theme.cosmic();
-                let colour = match kind {
-                    DotKind::Connected => cosmic.success_color(),
-                    DotKind::Attention => cosmic.warning_color(),
-                    // Muted rather than the plain foreground colour, which is
-                    // exactly the comet's own colour and would read as part of
-                    // the glyph instead of as an "off" indicator.
-                    DotKind::Idle => {
-                        let mut colour = cosmic.background(theme.transparent).on;
-                        colour.alpha *= IDLE_DOT_OPACITY;
-                        colour
-                    }
-                };
-
-                cosmic::iced::widget::container::Style {
-                    background: Some(Background::Color(colour.into())),
-                    border: Border {
-                        radius: (diameter / 2.0).into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
+        let dot = container(
+            cosmic::widget::Space::new()
+                .width(diameter)
+                .height(diameter),
+        )
+        .class(cosmic::theme::Container::custom(move |theme| {
+            let cosmic = theme.cosmic();
+            let colour = match kind {
+                DotKind::Connected => cosmic.success_color(),
+                DotKind::Attention => cosmic.warning_color(),
+                // Muted rather than the plain foreground colour, which is
+                // exactly the comet's own colour and would read as part of
+                // the glyph instead of as an "off" indicator.
+                DotKind::Idle => {
+                    let mut colour = cosmic.background(theme.transparent).on;
+                    colour.alpha *= IDLE_DOT_OPACITY;
+                    colour
                 }
-            }),
-        );
+            };
+
+            cosmic::iced::widget::container::Style {
+                background: Some(Background::Color(colour.into())),
+                border: Border {
+                    radius: (diameter / 2.0).into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        }));
 
         Some(
             container(dot)
@@ -552,10 +560,7 @@ impl Window {
 
             let picker = dropdown(labels, Some(selected.unwrap_or(0)), Message::SelectExitNode);
 
-            padded_control(
-                column![text::body(fl!("exit-node")), picker].spacing(spacing),
-            )
-            .into()
+            padded_control(column![text::body(fl!("exit-node")), picker].spacing(spacing)).into()
         };
 
         let mut dns = toggler(self.pending_dns.or(self.accept_dns).unwrap_or(false))

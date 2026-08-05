@@ -318,7 +318,9 @@ pub async fn accept_dns() -> Result<bool, Error> {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
             Err(if stderr.is_empty() {
-                Error::Command(format!("could not parse tailscale dns status: {parse_error}"))
+                Error::Command(format!(
+                    "could not parse tailscale dns status: {parse_error}"
+                ))
             } else {
                 Error::from_stderr(&stderr)
             })
@@ -512,10 +514,9 @@ mod tests {
 
     #[test]
     fn parses_the_dns_status_payload() {
-        let dns: DnsStatus = serde_json::from_str(
-            r#"{"TailscaleDNS": true, "SearchDomains": ["example.ts.net"]}"#,
-        )
-        .unwrap();
+        let dns: DnsStatus =
+            serde_json::from_str(r#"{"TailscaleDNS": true, "SearchDomains": ["example.ts.net"]}"#)
+                .unwrap();
         assert!(dns.enabled);
 
         // Absent means off rather than a parse failure.
