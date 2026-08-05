@@ -62,6 +62,25 @@ impl Status {
         self.tailnet.as_ref().map(|t| t.name.as_str())
     }
 
+    /// Peers offering themselves as exit nodes, in the order the popup lists
+    /// them. Offline peers stay in the list: picking one is legal and the
+    /// daemon will use it once it comes back.
+    pub fn exit_node_options(&self) -> Vec<&Peer> {
+        let mut nodes: Vec<&Peer> = self
+            .peers
+            .values()
+            .filter(|peer| peer.exit_node_option)
+            .collect();
+
+        nodes.sort_by(|a, b| a.display_name().cmp(b.display_name()));
+        nodes
+    }
+
+    /// The peer currently carrying our internet traffic, if any.
+    pub fn active_exit_node(&self) -> Option<&Peer> {
+        self.peers.values().find(|peer| peer.exit_node)
+    }
+
     /// First IPv4 address of this machine, which is the one people actually use.
     pub fn self_ipv4(&self) -> Option<&str> {
         self.tailscale_ips
@@ -258,6 +277,60 @@ pub async fn down() -> Result<(), Error> {
     run(&["down"]).await
 }
 
+/// Route internet traffic through `node`, or stop doing so when `None`.
+///
+/// `node` is a `MagicDNS` base name or a Tailscale IP; the CLI documents the
+/// empty string as "not use an exit node", which is how clearing works.
+///
+/// Unlike `up`, `set` only touches the preferences named on the command line,
+/// so a single flag here carries no risk of reverting anything else.
+pub async fn set_exit_node(node: Option<&str>) -> Result<(), Error> {
+    let flag = format!("--exit-node={}", node.unwrap_or_default());
+    run(&["set", &flag]).await
+}
+
+/// Accept or ignore the DNS configuration pushed by the tailnet.
+pub async fn set_accept_dns(accept: bool) -> Result<(), Error> {
+    let flag = format!("--accept-dns={accept}");
+    run(&["set", &flag]).await
+}
+
+/// Whether this device is currently applying the tailnet's DNS configuration.
+///
+/// `status --json` does not carry this, and the obvious alternative,
+/// `tailscale debug prefs`, sits under `debug` where upstream reserves the
+/// right to change things. `dns status --json` is a diagnostic rather than a
+/// debug command and reports the same bit as `TailscaleDNS`.
+pub async fn accept_dns() -> Result<bool, Error> {
+    let output = tokio::process::Command::new("tailscale")
+        .args(["dns", "status", "--json"])
+        .output()
+        .await
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => Error::NotInstalled,
+            _ => Error::Command(err.to_string()),
+        })?;
+
+    match serde_json::from_slice::<DnsStatus>(&output.stdout) {
+        Ok(dns) => Ok(dns.enabled),
+        Err(parse_error) => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+            Err(if stderr.is_empty() {
+                Error::Command(format!("could not parse tailscale dns status: {parse_error}"))
+            } else {
+                Error::from_stderr(&stderr)
+            })
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct DnsStatus {
+    #[serde(rename = "TailscaleDNS", default)]
+    enabled: bool,
+}
+
 async fn run(args: &[&str]) -> Result<(), Error> {
     let mut child = tokio::process::Command::new("tailscale")
         .args(args)
@@ -378,6 +451,75 @@ mod tests {
     fn keeps_unknown_backend_states() {
         let state: BackendState = serde_json::from_str(r#""SomethingNew""#).unwrap();
         assert_eq!(state, BackendState::Unknown("SomethingNew".into()));
+    }
+
+    #[test]
+    fn separates_exit_node_candidates_from_the_active_one() {
+        let status: Status = serde_json::from_str(
+            r#"{
+                "BackendState": "Running",
+                "Peer": {
+                    "nodekey:aa": {
+                        "HostName": "laptop",
+                        "DNSName": "laptop.example.ts.net.",
+                        "Online": true
+                    },
+                    "nodekey:bb": {
+                        "HostName": "vps-berlin",
+                        "DNSName": "vps-berlin.example.ts.net.",
+                        "Online": true,
+                        "ExitNodeOption": true,
+                        "ExitNode": true
+                    },
+                    "nodekey:cc": {
+                        "HostName": "vps-oslo",
+                        "DNSName": "vps-oslo.example.ts.net.",
+                        "Online": false,
+                        "ExitNodeOption": true
+                    }
+                }
+            }"#,
+        )
+        .expect("status should parse");
+
+        // Offline candidates are still selectable, so vps-oslo stays listed.
+        let names: Vec<&str> = status
+            .exit_node_options()
+            .iter()
+            .map(|peer| peer.display_name())
+            .collect();
+        assert_eq!(names, ["vps-berlin", "vps-oslo"]);
+
+        assert_eq!(
+            status.active_exit_node().map(Peer::display_name),
+            Some("vps-berlin")
+        );
+    }
+
+    #[test]
+    fn reports_no_exit_node_when_none_is_active() {
+        let status: Status = serde_json::from_str(
+            r#"{"BackendState": "Running", "Peer": {
+                "nodekey:aa": {"HostName": "vps", "ExitNodeOption": true}
+            }}"#,
+        )
+        .unwrap();
+
+        assert_eq!(status.exit_node_options().len(), 1);
+        assert!(status.active_exit_node().is_none());
+    }
+
+    #[test]
+    fn parses_the_dns_status_payload() {
+        let dns: DnsStatus = serde_json::from_str(
+            r#"{"TailscaleDNS": true, "SearchDomains": ["example.ts.net"]}"#,
+        )
+        .unwrap();
+        assert!(dns.enabled);
+
+        // Absent means off rather than a parse failure.
+        let dns: DnsStatus = serde_json::from_str(r#"{"SearchDomains": null}"#).unwrap();
+        assert!(!dns.enabled);
     }
 
     #[test]
