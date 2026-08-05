@@ -41,9 +41,36 @@ uninstall:
     rm -f {{bin-dst}} {{desktop-dst}}
     rm -f {{icons-dst}}/{{appid}}*.svg
 
-# Build and install to ~/.local for local testing
+panel-config := env('HOME') / '.config/cosmic/com.system76.CosmicPanel.Panel/v1/plugins_wings'
+
+# Restart the applet in the running panel so it picks up a new binary.
+#
+# Killing the process is not enough: cosmic-panel launches applets when its
+# config loads, not when a child exits, so a killed applet simply stays gone.
+# Rewriting the config with identical bytes is also ignored, the watcher
+# compares content. Only a real change triggers a reload, hence remove the
+# entry, let the panel notice, then put it back.
+reload:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    config="{{panel-config}}"
+    if ! grep -q '{{appid}}' "$config"; then
+        echo "{{appid}} is not in $config; add the applet to the panel first" >&2
+        exit 1
+    fi
+    backup="$(mktemp)"
+    trap 'cp "$backup" "$config"; rm -f "$backup"' EXIT
+    cp "$config" "$backup"
+    grep -v '{{appid}}' "$backup" > "$config"
+    sleep 2
+    cp "$backup" "$config"
+    sleep 2
+    pgrep -af '{{bin}}' || { echo "applet did not come back" >&2; exit 1; }
+
+# Build, install to ~/.local, and restart it in the panel
 dev: build
     just prefix=$HOME/.local install
+    just reload
 
 clean:
     cargo clean
