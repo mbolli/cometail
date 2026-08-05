@@ -22,7 +22,7 @@ BuildRequires:  cargo
 BuildRequires:  rust >= 1.93
 BuildRequires:  gcc
 BuildRequires:  desktop-file-utils
-BuildRequires:  libappstream-glib
+BuildRequires:  appstream
 BuildRequires:  pkgconfig(expat)
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(freetype2)
@@ -75,7 +75,7 @@ if echo "$out" | grep -v 'unregistered value "COSMIC"' | grep -q 'error:'; then
     exit 1
 fi
 
-appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
 
 %files
 %license LICENSE
