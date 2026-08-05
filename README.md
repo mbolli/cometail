@@ -9,6 +9,17 @@ work, this is only a frontend for it.
 
 > **Beta.** See [Status](#status) for what is and is not implemented.
 
+## Screenshots
+
+<img src="docs/panel.png" alt="Cometail in the COSMIC panel, a comet with a green status dot" width="430">
+
+<img src="docs/popup.png" alt="The Cometail popup: tailnet header with a connect toggle, exit node picker, Tailscale DNS switch and the device list" width="360">
+
+The panel icon carries a coloured dot: green connected, amber when the daemon
+needs attention, muted when disconnected. The comet itself changes shape too, so
+the state is readable without relying on colour. Tailnet name and Tailscale
+addresses are blurred in the popup shot.
+
 ## Status
 
 | | |
